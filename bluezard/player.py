@@ -1,0 +1,228 @@
+"""
+Per-device bluealsa-aplay process manager.
+
+Strategy: start bluealsa-aplay as soon as a device is known to be trusted+A2DP,
+not on connect. This ensures the process is ready before the phone streams.
+A per-device monitor loop restarts the process if it exits unexpectedly.
+
+bluealsa-aplay with a specific MAC address waits for that device's PCM to appear
+and handles multiple connect/disconnect cycles while it stays running.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from collections import defaultdict
+from contextlib import suppress
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+_RESTART_DELAY = 2.0   # seconds between automatic restarts
+_STOP_TIMEOUT  = 3.0   # seconds to wait for graceful termination
+
+
+class A2dpPlayerManager:
+
+    def __init__(self) -> None:
+        self._procs: dict[str, asyncio.subprocess.Process] = {}
+        self._active: set[str] = set()          # devices we want to keep running
+        self._monitors: dict[str, asyncio.Task] = {}
+        self._locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self._stats: dict[str, dict[str, Any]] = defaultdict(
+            lambda: {
+                "restart_count": 0,
+                "last_exit_code": None,
+                "last_started_at": None,
+                "last_stopped_at": None,
+            }
+        )
+        self.default_pcm: str = ""
+        self.device_pcm_map: dict[str, str] = {}
+
+    # ------------------------------------------------------------------
+    # Public API
+    # ------------------------------------------------------------------
+
+    def get_pcm(self, address: str) -> str | None:
+        return self.device_pcm_map.get(address.upper()) or self.default_pcm or None
+
+    def set_device_pcm(self, address: str, pcm: str) -> None:
+        if pcm:
+            self.device_pcm_map[address.upper()] = pcm
+        else:
+            self.device_pcm_map.pop(address.upper(), None)
+
+    def is_running(self, address: str) -> bool:
+        proc = self._procs.get(address.upper())
+        return proc is not None and proc.returncode is None
+
+    def snapshot(self) -> list[dict[str, Any]]:
+        addresses = set(self._active) | set(self._procs) | set(self.device_pcm_map) | set(self._stats)
+        rows = []
+        for addr in sorted(addresses):
+            proc = self._procs.get(addr)
+            running = proc is not None and proc.returncode is None
+            rows.append({
+                "address": addr,
+                "active": addr in self._active,
+                "running": running,
+                "pid": proc.pid if running else None,
+                "pcm": self.get_pcm(addr),
+                "override_pcm": self.device_pcm_map.get(addr),
+                **self._stats[addr],
+            })
+        return rows
+
+    async def activate(self, address: str) -> None:
+        """Mark device as active and start its player (with auto-restart)."""
+        addr = address.upper()
+        async with self._locks[addr]:
+            if addr in self._active:
+                return  # already managed
+            self._active.add(addr)
+            await self._start_locked(addr)
+            self._monitors[addr] = asyncio.ensure_future(self._monitor(addr))
+        logger.debug("Player activated for %s", addr)
+
+    async def deactivate(self, address: str) -> None:
+        """Stop the player and remove the device from managed set."""
+        addr = address.upper()
+        self._active.discard(addr)
+        # Cancel monitor first so it won't restart the process
+        task = self._monitors.pop(addr, None)
+        if task and not task.done():
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+        await self._stop(addr)
+        logger.debug("Player deactivated for %s", addr)
+
+    async def reassign_pcm(self, address: str, pcm: str) -> None:
+        """Change the PCM for a device and restart its player immediately."""
+        self.set_device_pcm(address, pcm)
+        addr = address.upper()
+        should_restart = addr in self._active or addr in self._procs
+        if not should_restart:
+            return
+
+        await self._restart_managed(addr)
+
+    async def reassign_default_pcm(self, pcm: str) -> None:
+        """Change the default PCM and restart managed players that use it."""
+        if pcm == self.default_pcm:
+            return
+
+        self.default_pcm = pcm
+        affected = {
+            addr
+            for addr in set(self._active) | set(self._procs)
+            if addr not in self.device_pcm_map
+        }
+        for addr in sorted(affected):
+            await self._restart_managed(addr)
+
+    async def _restart_managed(self, addr: str) -> None:
+        """Restart a player if it is managed, preserving its active state."""
+        task = self._monitors.pop(addr, None)
+        if task and not task.done():
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
+        async with self._locks[addr]:
+            await self._kill(addr)
+            if addr in self._active:
+                await self._start_locked(addr)
+                self._monitors[addr] = asyncio.ensure_future(self._monitor(addr))
+
+    async def stop_all(self) -> None:
+        for addr in list(self._active):
+            await self.deactivate(addr)
+
+    # ------------------------------------------------------------------
+    # Internal
+    # ------------------------------------------------------------------
+
+    async def _start(self, addr: str) -> None:
+        async with self._locks[addr]:
+            await self._start_locked(addr)
+
+    async def _start_locked(self, addr: str) -> None:
+        """Start the process. Caller must hold self._locks[addr]."""
+        if self.is_running(addr):
+            return
+        self._procs.pop(addr, None)  # clear dead ref
+
+        pcm = self.get_pcm(addr)
+        if not pcm:
+            logger.warning("No PCM configured for %s — player not started", addr)
+            return
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                "bluealsa-aplay",
+                f"--pcm={pcm}",
+                "--profile-a2dp",
+                addr,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            self._procs[addr] = proc
+            self._stats[addr]["last_started_at"] = time.time()
+            logger.info("Started bluealsa-aplay for %s → %s (pid %d)", addr, pcm, proc.pid)
+        except FileNotFoundError:
+            logger.error("bluealsa-aplay not found in PATH")
+        except Exception as exc:
+            logger.error("Failed to start bluealsa-aplay for %s: %s", addr, exc)
+
+    async def _stop(self, addr: str) -> None:
+        async with self._locks[addr]:
+            await self._kill(addr)
+
+    async def _kill(self, addr: str) -> None:
+        """Kill the process (must be called while holding self._locks[addr])."""
+        proc = self._procs.pop(addr, None)
+        if proc is None:
+            return
+        if proc.returncode is None:
+            proc.terminate()
+            try:
+                await asyncio.wait_for(proc.wait(), timeout=_STOP_TIMEOUT)
+            except asyncio.TimeoutError:
+                proc.kill()
+                await proc.wait()
+        self._stats[addr]["last_exit_code"] = proc.returncode
+        self._stats[addr]["last_stopped_at"] = time.time()
+        logger.info("Stopped bluealsa-aplay for %s", addr)
+
+    async def _monitor(self, addr: str) -> None:
+        """Watch the process and restart it when it exits, as long as device is active."""
+        while addr in self._active:
+            proc = self._procs.get(addr)
+            if proc is None:
+                await asyncio.sleep(_RESTART_DELAY)
+                if addr in self._active:
+                    await self._start(addr)
+                continue
+            await proc.wait()
+            if addr not in self._active:
+                break
+            if addr not in self._procs:
+                break  # intentional stop via _kill
+            rc = proc.returncode
+            self._procs.pop(addr, None)
+            self._stats[addr]["last_exit_code"] = rc
+            self._stats[addr]["last_stopped_at"] = time.time()
+            self._stats[addr]["restart_count"] += 1
+            logger.info(
+                "bluealsa-aplay for %s exited (rc=%d) — restarting in %.0fs",
+                addr, rc, _RESTART_DELAY,
+            )
+            await asyncio.sleep(_RESTART_DELAY)
+            if addr in self._active:
+                await self._start(addr)
+
+
+player_manager = A2dpPlayerManager()

@@ -1,0 +1,40 @@
+[Unit]
+Description=Bluezard — BlueZ Audio Receiver Daemon
+Documentation=https://github.com/MatFaes/Bluezard
+After=network.target bluetooth.service bluealsa.service
+Wants=bluetooth.service bluealsa.service
+StartLimitIntervalSec=120
+
+[Service]
+Type=simple
+User=bluezard
+Group=bluezard
+
+WorkingDirectory=/opt/bluezard
+
+# Adjust this path if installed via pip into a venv
+ExecStart=/opt/bluezard/venv/bin/bluezard
+
+# Allow reading D-Bus system bus (bluezard user needs to be in bluetooth group)
+# See: /etc/dbus-1/system.d/ for BlueZ policy
+Environment=PYTHONUNBUFFERED=1
+
+# Load site-local config (create from .env.example)
+EnvironmentFile=-/opt/bluezard/.env
+Environment=BLUEZARD_STATE_DIR=/var/lib/bluezard
+
+Restart=on-failure
+RestartSec=5s
+StartLimitBurst=5
+
+# Hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/bluezard
+PrivateTmp=true
+# false: Bluetooth needs access to /dev/bus/usb etc.
+PrivateDevices=false
+
+[Install]
+WantedBy=multi-user.target

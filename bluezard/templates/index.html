@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bluezard</title>
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="icon" href="/static/icon-192.png" type="image/png" sizes="192x192" />
+  <link rel="apple-touch-icon" href="/static/icon-192.png" />
+  <link rel="manifest" href="/static/manifest.json" />
+  <meta name="theme-color" content="#0B0E14" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+
+<div class="app-layout">
+
+  <!-- Sidebar -->
+  <aside class="sidebar" id="sidebar" aria-label="Navigation">
+    <div class="sidebar-brand">
+      <img class="logo-mark" src="/static/icon-192.png" width="28" height="28" alt="" aria-hidden="true" />
+      <div class="sidebar-titles">
+        <span class="sidebar-name">Bluezard</span>
+        <span class="sidebar-tagline brand-tagline">BlueZ Audio Receiver Daemon</span>
+      </div>
+    </div>
+
+    <nav class="sidebar-nav" role="tablist" aria-label="Bluezard sections">
+      <button type="button" class="nav-item nav-active" id="tab-main" onclick="setTab('main')" aria-selected="true">
+        <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+        <span class="nav-label">Dashboard</span>
+      </button>
+      <button type="button" class="nav-item" id="tab-devices" onclick="setTab('devices')" aria-selected="false">
+        <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0v8a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V8z"/><line x1="9" y1="18" x2="9" y2="21"/><line x1="15" y1="18" x2="15" y2="21"/></svg>
+        <span class="nav-label">Devices</span>
+      </button>
+      <button type="button" class="nav-item" id="tab-settings" onclick="setTab('settings')" aria-selected="false">
+        <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
+        <span class="nav-label">Settings</span>
+      </button>
+    </nav>
+
+    <div class="sidebar-footer">
+      <span class="dot dot-gray" id="sidebar-status-dot"></span>
+      <span id="sidebar-status-text">Connecting…</span>
+    </div>
+  </aside>
+
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+
+  <div class="main-column">
+    <header class="page-header">
+      <div class="page-header-start">
+        <button type="button" id="sidebar-toggle" class="sidebar-toggle" aria-label="Open menu" aria-expanded="false" aria-controls="sidebar">
+          <svg class="sidebar-toggle-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+            <line x1="4" y1="7" x2="20" y2="7"/>
+            <line x1="4" y1="12" x2="20" y2="12"/>
+            <line x1="4" y1="17" x2="20" y2="17"/>
+          </svg>
+        </button>
+        <div class="page-brand">
+          <img class="logo-mark header-logo" src="/static/icon-192.png" width="32" height="32" alt="" aria-hidden="true" />
+          <div class="page-brand-text">
+            <span class="page-brand-name">Bluezard</span>
+            <span class="page-brand-tagline brand-tagline">BlueZ Audio Receiver Daemon</span>
+          </div>
+        </div>
+      </div>
+      <h1 class="page-header-title" id="page-title">Dashboard</h1>
+      <button type="button" id="header-diagnostics" class="btn btn-warn btn-sm header-diagnostics hidden" onclick="openDiagnostics()">Diagnostics</button>
+      <div class="page-actions">
+        <div class="header-status">
+          <div class="header-badges">
+            <span id="badge-bt"       class="badge badge-inactive"><span class="dot dot-gray"></span> BT</span>
+            <span id="badge-bluealsa" class="badge badge-inactive"><span class="dot dot-gray"></span> BlueALSA</span>
+          </div>
+          <div class="ws-indicator" id="ws-status">
+            <span class="dot dot-gray"></span> Connecting…
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="app-shell">
+
+      <section id="panel-main" class="tab-panel tab-panel-active">
+        <div id="health-banner" class="health-banner hidden"></div>
+
+        <div class="dashboard-layout">
+          <div class="dashboard-primary">
+            <div class="card">
+              <div class="card-header">
+                <span class="card-title">Now Playing</span>
+              </div>
+              <div id="a2dp-status" class="card-body-flush">
+                <div class="empty">No A2DP device connected</div>
+              </div>
+            </div>
+
+            <div id="main-pair-area" class="main-pair-area"></div>
+          </div>
+
+          <aside class="dashboard-aside">
+            <div class="card">
+              <div class="card-header">
+                <span class="card-title">Audio Pipeline</span>
+              </div>
+              <div id="main-pipeline" class="pipeline-body"></div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <section id="panel-devices" class="tab-panel hidden">
+        <div class="devices-layout">
+          <div class="devices-main">
+            <div class="card devices-list-card">
+              <div class="card-header">
+                <span class="card-title">Device list</span>
+              </div>
+              <div class="history-table card-body-flush">
+                <div class="history-row history-head" aria-hidden="true">
+                  <span>Device name</span>
+                  <span>Last seen</span>
+                  <span>Actions</span>
+                </div>
+                <div id="device-list" class="history-body">
+                  <div class="empty compact-empty">Waiting for BlueZ…</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <aside class="devices-aside">
+            <div class="card devices-controls-card">
+              <div class="card-header">
+                <span class="card-title">Add device</span>
+              </div>
+              <div id="devices-pair-area" class="devices-pair-area hidden"></div>
+              <div id="devices-controls" class="devices-controls-body"></div>
+            </div>
+
+            <div class="card devices-detail-card">
+              <div class="card-header">
+                <span class="card-title">Device Details</span>
+              </div>
+              <div id="device-detail" class="device-detail card-body-flush">
+                <div class="empty compact-empty">Select a device</div>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <section id="panel-settings" class="tab-panel hidden">
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">Settings</span>
+          </div>
+          <div id="settings-container" class="settings-list">
+            <div class="empty">Loading…</div>
+          </div>
+        </div>
+
+        <div class="card hidden" id="outputs-card">
+          <div class="card-header">
+            <span class="card-title">Audio Outputs</span>
+            <button type="button" class="btn btn-default btn-sm" onclick="resetOutputRouting()">Reset routing</button>
+          </div>
+          <div id="outputs-container" class="card-body-flush">
+            <div class="empty">Loading…</div>
+          </div>
+        </div>
+
+        <div class="card hidden" id="system-card">
+          <div class="card-header">
+            <span class="card-title">System</span>
+            <button type="button" class="btn btn-default btn-sm" onclick="openDiagnostics()">Diagnostics</button>
+          </div>
+          <div id="system-container" class="system-list">
+            <div class="empty">Loading…</div>
+          </div>
+        </div>
+
+        <div class="card hidden" id="adapter-advanced-card">
+          <div class="card-header">
+            <span class="card-title">Adapter Controls</span>
+          </div>
+          <div id="adapter-advanced-container" class="card-body-flush">
+            <div class="empty">Loading…</div>
+          </div>
+        </div>
+
+        <div class="card hidden" id="players-card">
+          <div class="card-header">
+            <span class="card-title">Players</span>
+            <button type="button" class="btn btn-default btn-sm" onclick="loadPlayers()">Refresh</button>
+          </div>
+          <div id="players-container" class="card-body-flush">
+            <div class="empty">Loading…</div>
+          </div>
+        </div>
+
+        <div class="card hidden" id="events-card">
+          <div class="card-header">
+            <span class="card-title">Live Events</span>
+            <button type="button" class="btn btn-default btn-sm" onclick="clearEvents()">Clear</button>
+          </div>
+          <div class="events-log card-body-flush">
+            <div id="events-body" class="events-body"></div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+</div>
+
+<!-- Bottom playback bar -->
+<div id="player-bar" class="player-bar player-bar--idle" role="region" aria-label="Playback controls">
+  <div class="player-bar-inner">
+    <div class="player-meta">
+      <div class="player-art" id="player-art" aria-hidden="true">
+        <svg class="player-art-placeholder" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+          <path d="M9 18V5l12-2v13"/>
+          <circle cx="6" cy="18" r="3"/>
+          <circle cx="18" cy="16" r="3"/>
+        </svg>
+      </div>
+      <div class="player-text">
+        <div class="player-title" id="player-title">Not playing</div>
+        <div class="player-sub" id="player-sub">Connect an A2DP source</div>
+      </div>
+    </div>
+
+    <div class="player-controls" aria-label="Playback actions">
+      <button type="button" class="player-btn player-btn-ghost" id="player-prev" title="Previous" aria-label="Previous" disabled>
+        <svg class="player-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polygon points="19 20 9 12 19 4 19 20"/>
+          <line x1="5" y1="19" x2="5" y2="5"/>
+        </svg>
+      </button>
+      <button type="button" class="player-btn player-btn-play" id="player-toggle" title="Play/Pause" aria-label="Play" disabled>
+        <svg class="player-icon" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <polygon points="5 3 19 12 5 21 5 3"/>
+        </svg>
+      </button>
+      <button type="button" class="player-btn player-btn-ghost" id="player-next" title="Next" aria-label="Next" disabled>
+        <svg class="player-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polygon points="5 4 15 12 5 20 5 4"/>
+          <line x1="19" y1="5" x2="19" y2="19"/>
+        </svg>
+      </button>
+    </div>
+
+    <div class="player-volume" aria-label="Volume">
+      <svg class="player-vol-ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+        <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+      </svg>
+      <input id="player-vol" class="player-vol-slider" type="range" min="0" max="100" value="80" disabled />
+      <span id="player-vol-label" class="player-vol-label">—</span>
+    </div>
+  </div>
+</div>
+
+<div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+<div id="diag-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Diagnostics">
+  <div class="modal">
+    <div class="modal-header">
+      <span class="modal-title">System Diagnostics</span>
+      <button id="diag-modal-close" class="modal-close" aria-label="Close">&times;</button>
+    </div>
+    <div id="diag-modal-body" class="modal-body">
+      <div class="empty">Loading…</div>
+    </div>
+  </div>
+</div>
+
+<div id="device-detail-sheet" class="sheet-backdrop" role="dialog" aria-modal="true" aria-label="Device details">
+  <div class="sheet">
+    <div class="sheet-header">
+      <span class="sheet-title">Device Details</span>
+      <button type="button" id="device-detail-sheet-close" class="modal-close" aria-label="Close">&times;</button>
+    </div>
+    <div id="device-detail-sheet-body" class="sheet-body device-detail"></div>
+  </div>
+</div>
+
+<div id="rename-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Rename device">
+  <div class="modal confirm-modal">
+    <div class="modal-header">
+      <span id="rename-title" class="modal-title">Rename device</span>
+      <button type="button" id="rename-close" class="modal-close" aria-label="Close">&times;</button>
+    </div>
+    <div class="modal-body">
+      <label class="rename-label" for="rename-input">Display name</label>
+      <input id="rename-input" class="rename-input" type="text" maxlength="248" autocomplete="off" />
+      <div class="confirm-actions">
+        <button type="button" id="rename-cancel" class="btn btn-default">Cancel</button>
+        <button type="button" id="rename-save" class="btn btn-primary">Save</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="confirm-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Confirm action">
+  <div class="modal confirm-modal">
+    <div class="modal-header">
+      <span id="confirm-title" class="modal-title">Confirm action</span>
+      <button id="confirm-close" class="modal-close" aria-label="Close">&times;</button>
+    </div>
+    <div class="modal-body">
+      <div id="confirm-message" class="confirm-message"></div>
+      <div id="confirm-detail" class="confirm-detail"></div>
+      <div class="confirm-actions">
+        <button type="button" id="confirm-cancel" class="btn btn-default">Cancel</button>
+        <button type="button" id="confirm-accept" class="btn btn-danger">Confirm</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="/static/app.js"></script>
+<script>
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js', { scope: '/' });
+  }
+</script>
+
+</body>
+</html>
