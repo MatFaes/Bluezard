@@ -34,6 +34,7 @@ from fastapi.templating import Jinja2Templates
 
 from .auth import auth_allowed, require_auth
 from .bluez import bluez_manager
+from . import __version__
 from .config import settings
 from .player import player_manager
 from .state import state_store
@@ -117,9 +118,11 @@ async def lifespan(app: FastAPI):
         logger.error("BlueZ unavailable at startup: %s", exc)
         logger.warning("Bluezard will serve the UI but Bluetooth operations will fail until BlueZ is running.")
 
-    # Activate players for all trusted A2DP devices (already known at startup)
+    # Activate players according to the configured lifecycle mode.
     for device in bluez_manager.get_devices():
-        if device.a2dp and device.trusted:
+        if device.a2dp and device.trusted and (
+            settings.player_mode == "always_ready" or device.connected
+        ):
             await player_manager.activate(device.address)
 
     yield
@@ -135,7 +138,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="Bluezard",
     description="BlueZ Audio Receiver Daemon",
-    version="0.1.0",
+    version=__version__,
     lifespan=lifespan,
     docs_url="/api/docs",
     redoc_url=None,
@@ -211,7 +214,7 @@ async def index(request: Request):
         request,
         "index.html",
         {
-            "version": "0.1.0",
+            "version": __version__,
             "host": request.base_url.hostname,
         },
     )

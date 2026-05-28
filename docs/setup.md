@@ -73,6 +73,7 @@ at install). Settings changed from the UI are stored separately in
 | `BLUEZARD_STATE_DIR` | `/var/lib/bluezard` | Writable runtime state directory |
 | `BLUEZARD_DEFAULT_PCM` | *(empty)* | Default ALSA output PCM, set by the installer |
 | `BLUEZARD_EXCLUSIVE_SINK` | `true` | Disconnect other devices when a new device starts streaming |
+| `BLUEZARD_PLAYER_MODE` | `connected` | `connected` runs players only while devices are connected; `always_ready` pre-starts players for trusted A2DP devices |
 | `BLUEZARD_LOG_LEVEL` | `INFO` | `DEBUG` / `INFO` / `WARNING` / `ERROR` |
 | `BLUEZARD_BLUEZ_ADAPTER` | `hci0` | HCI adapter name |
 | `BLUEZARD_DEBUG` | `false` | Verbose debug logging and uvicorn reload |

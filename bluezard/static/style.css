@@ -1628,6 +1628,31 @@ body.sidebar-open .sidebar {
 
 .history-head:hover { background: var(--surface); }
 
+.history-head-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(88px, .8fr);
+  gap: .75rem;
+  align-items: center;
+  min-width: 0;
+}
+
+.history-head-name {
+  padding-left: calc(30px + .55rem);
+}
+
+.history-head-seen {
+  font-size: inherit;
+  font-weight: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: inherit;
+}
+
+.history-head-actions {
+  text-align: right;
+  white-space: nowrap;
+}
+
 .history-name-cell {
   display: flex;
   align-items: center;

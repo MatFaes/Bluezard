@@ -1,9 +1,9 @@
 """
 Per-device bluealsa-aplay process manager.
 
-Strategy: start bluealsa-aplay as soon as a device is known to be trusted+A2DP,
-not on connect. This ensures the process is ready before the phone streams.
-A per-device monitor loop restarts the process if it exits unexpectedly.
+Strategy: start bluealsa-aplay when Bluezard decides a trusted A2DP device should
+have an active player. By default this is only while the device is connected; an
+always-ready mode can keep players waiting for all trusted A2DP devices.
 
 bluealsa-aplay with a specific MAC address waits for that device's PCM to appear
 and handles multiple connect/disconnect cycles while it stays running.
@@ -60,7 +60,7 @@ class A2dpPlayerManager:
         return proc is not None and proc.returncode is None
 
     def snapshot(self) -> list[dict[str, Any]]:
-        addresses = set(self._active) | set(self._procs) | set(self.device_pcm_map) | set(self._stats)
+        addresses = set(self._active) | set(self._procs)
         rows = []
         for addr in sorted(addresses):
             proc = self._procs.get(addr)

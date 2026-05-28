@@ -135,3 +135,21 @@ async def test_missing_pcm_does_not_start_process(monkeypatch):
     assert not called
     assert not manager.is_running("AA:BB:CC:DD:EE:FF")
     await manager.stop_all()
+
+
+@pytest.mark.asyncio
+async def test_deactivated_player_is_not_in_snapshot(monkeypatch):
+    async def fake_create_subprocess_exec(*args, **kwargs):
+        return FakeProcess()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_create_subprocess_exec)
+
+    manager = A2dpPlayerManager()
+    manager.default_pcm = "plughw:C20,0"
+
+    await manager.activate("AA:BB:CC:DD:EE:FF")
+    assert manager.snapshot()
+
+    await manager.deactivate("AA:BB:CC:DD:EE:FF")
+
+    assert manager.snapshot() == []

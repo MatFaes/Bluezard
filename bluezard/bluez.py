@@ -372,13 +372,19 @@ class BluezManager:
     async def _handle_interfaces_added(self, path: str, ifaces: dict) -> None:
         await self._register_object(path, ifaces)
         if DEVICE_IFACE in ifaces:
+            if path not in self._devices:
+                return
             device = self._build_device(path, self._devices[path])
             await self._emit("device_added", device.model_dump())
-            await self._maybe_activate_player(path)
+            await self._sync_player_for_device(path)
         elif ADAPTER_IFACE in ifaces:
+            if path not in self._adapters:
+                return
             adapter = self._build_adapter(path, self._adapters[path])
             await self._emit("adapter_changed", adapter.model_dump())
         elif MEDIA_PLAYER_IFACE in ifaces:
+            if path not in self._media_players:
+                return
             if self.exclusive_sink:
                 await self._disconnect_other_players(path)
             await self._emit_device_changed_for_player(path)
@@ -424,8 +430,8 @@ class BluezManager:
                 self._note_last_seen(addr)
             elif changed.get("Paired") is True:
                 self._note_last_seen(addr)
-            if "Trusted" in changed or "UUIDs" in changed:
-                await self._maybe_activate_player(path)
+            if {"Connected", "Trusted", "UUIDs"} & set(changed):
+                await self._sync_player_for_device(path)
             device = self._build_device(path, self._devices[path])
             await self._emit("device_changed", device.model_dump())
             logger.debug("Device %s changed: %s",
@@ -628,12 +634,23 @@ class BluezManager:
             and (A2DP_SOURCE_UUID in uuids or A2DP_SINK_UUID in uuids)
         )
 
-    async def _maybe_activate_player(self, path: str) -> None:
-        """Start the per-device player if the device is trusted + A2DP capable."""
+    def _should_run_player(self, props: dict) -> bool:
+        if not self._is_a2dp_trusted(props):
+            return False
+        if settings.player_mode == "always_ready":
+            return True
+        return bool(props.get("Connected"))
+
+    async def _sync_player_for_device(self, path: str) -> None:
+        """Start or stop the per-device player according to current device state."""
         props = self._devices.get(path)
-        if props and self._is_a2dp_trusted(props):
-            addr = props.get("Address", _addr_from_path(path))
+        if not props:
+            return
+        addr = props.get("Address", _addr_from_path(path))
+        if self._should_run_player(props):
             await player_manager.activate(addr)
+        else:
+            await player_manager.deactivate(addr)
 
     async def _disconnect_other_players(self, new_player_path: str) -> None:
         """Disconnect all other connected A2DP devices (exclusive sink mode)."""

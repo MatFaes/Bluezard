@@ -118,6 +118,7 @@ nano .env
 | `BLUEZARD_DEFAULT_PCM` | *(empty)* | Default ALSA output (e.g. `plughw:C20,0`) — set by install script |
 | `BLUEZARD_STATE_DIR` | `/var/lib/bluezard` | Writable runtime state directory for UI-managed settings |
 | `BLUEZARD_EXCLUSIVE_SINK` | `true` | Disconnect others when a new device starts streaming |
+| `BLUEZARD_PLAYER_MODE` | `connected` | `connected` runs players only while devices are connected; `always_ready` pre-starts players for trusted A2DP devices |
 | `BLUEZARD_LOG_LEVEL` | `INFO` | `DEBUG` / `INFO` / `WARNING` / `ERROR` |
 | `BLUEZARD_DEBUG` | `false` | Verbose debug + auto-reload |
 
@@ -130,13 +131,13 @@ nano .env
 3. On your phone/tablet: open Bluetooth settings → select the Pi
 4. When pairing succeeds, Bluezard opens **Devices** so you can connect it
 
-Bluezard starts `bluealsa-aplay` as soon as a device is trusted and A2DP-capable, so audio is ready before the first connection attempt.
+By default, Bluezard starts `bluealsa-aplay` only while a trusted A2DP device is connected.
 
 ---
 
 ## Audio Routing
 
-Bluezard manages one `bluealsa-aplay` process per trusted A2DP device. This replaces the static `bluealsa-aplay.service`.
+Bluezard manages `bluealsa-aplay` processes dynamically for trusted A2DP devices. This replaces the static `bluealsa-aplay.service`.
 
 - **Default output**: set by `BLUEZARD_DEFAULT_PCM` (configured at install time)
 - **Per-device override**: use the output selector in **Devices → Device details → Output**
@@ -293,7 +294,7 @@ curl http://localhost:8088/api/diagnostics
 | `bluealsa.service` | BlueZ-ALSA bridge daemon |
 | `bluezard.service` | Bluezard web manager + per-device audio routing |
 
-> `bluealsa-aplay.service` is **not used** — Bluezard manages `bluealsa-aplay` processes directly, one per trusted A2DP device.
+> `bluealsa-aplay.service` is **not used** — Bluezard manages `bluealsa-aplay` processes directly for trusted A2DP devices.
 
 ```bash
 # Status

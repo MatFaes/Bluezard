@@ -1,5 +1,7 @@
 """Application configuration via environment variables / .env file."""
 
+from typing import Literal
+
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -39,6 +41,14 @@ class Settings(BaseSettings):
 
     # When True, pause all other A2DP devices when a new one starts streaming
     exclusive_sink: bool = Field(default=True, description="Exclusive sink mode — only one source plays at a time")
+
+    # Player lifecycle mode:
+    #   connected    — run bluealsa-aplay only while the device is connected
+    #   always_ready — keep one bluealsa-aplay process per trusted A2DP device
+    player_mode: Literal["connected", "always_ready"] = Field(
+        default="connected",
+        description="When to run per-device bluealsa-aplay processes",
+    )
 
 
 settings = Settings()
