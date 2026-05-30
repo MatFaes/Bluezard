@@ -122,12 +122,12 @@
                 <span class="card-title">Device list</span>
               </div>
               <div class="history-table card-body-flush">
-                <div class="history-row history-head" aria-hidden="true">
+                <div class="history-row history-head">
                   <div class="history-head-main">
-                    <span class="history-head-name">Device name</span>
-                    <span class="history-head-seen">Last seen</span>
+                    <button type="button" id="sort-name" class="history-head-btn">Device</button>
+                    <button type="button" id="sort-status" class="history-head-btn">Last seen</button>
                   </div>
-                  <span class="history-head-actions">Actions</span>
+                  <span class="history-head-actions"></span>
                 </div>
                 <div id="device-list" class="history-body">
                   <div class="empty compact-empty">Waiting for BlueZ…</div>

@@ -1218,10 +1218,16 @@ body.sidebar-open .sidebar {
 
 .now-playing-metrics {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: .65rem;
-  padding-top: .75rem;
+  grid-template-columns: repeat(4, 1fr);
+  gap: .25rem .9rem;
+  padding-top: .6rem;
   border-top: 1px solid var(--border);
+}
+
+@media (max-width: 480px) {
+  .now-playing-metrics {
+    grid-template-columns: repeat(2, 1fr);
+  }
 }
 
 .now-playing-metrics-wrap {
@@ -1263,8 +1269,7 @@ body.sidebar-open .sidebar {
 .now-playing-metric {
   display: flex;
   flex-direction: column;
-  gap: .2rem;
-  min-width: 0;
+  gap: .15rem;
 }
 
 .now-playing-metric-label {
@@ -1284,15 +1289,41 @@ body.sidebar-open .sidebar {
   text-overflow: ellipsis;
 }
 
-@media (max-width: 560px) {
-  .now-playing-metrics:not(.now-playing-metrics-wrap .now-playing-metrics) {
-    grid-template-columns: 1fr;
-  }
-
-  .now-playing-metrics-wrap .now-playing-metrics {
-    grid-template-columns: 1fr;
-  }
+.codec-quality {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
 }
+
+
+.codec-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .3rem;
+}
+
+.codec-checkboxes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem .75rem;
+}
+
+.codec-checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  font-size: .8rem;
+  cursor: pointer;
+  color: var(--text);
+}
+
+.codec-checkbox-locked {
+  opacity: .5;
+  cursor: default;
+}
+
+
 
 .track-artwork {
   width: 100%;
@@ -1636,17 +1667,29 @@ body.sidebar-open .sidebar {
   min-width: 0;
 }
 
-.history-head-name {
-  padding-left: calc(30px + .55rem);
+.history-head-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  font-size: .62rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  cursor: pointer;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: .2rem;
+  user-select: none;
 }
 
-.history-head-seen {
-  font-size: inherit;
-  font-weight: inherit;
-  letter-spacing: inherit;
-  text-transform: inherit;
-  color: inherit;
-}
+.history-head-btn:hover { color: var(--text); }
+
+.sort-arrow { opacity: .7; }
+
+#sort-name { padding-left: calc(30px + .55rem); }
 
 .history-head-actions {
   text-align: right;

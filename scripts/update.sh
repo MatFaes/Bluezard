@@ -38,6 +38,7 @@ deploy_runtime_files() {
   cp "$source_dir/scripts/show-qr.sh" \
      "$source_dir/scripts/update.sh" \
      "$source_dir/scripts/uninstall.sh" \
+     "$source_dir/scripts/bluealsa-install.sh" \
      "$stage/scripts/"
   cp "$source_dir/systemd/bluezard.service" "$stage/systemd/"
 
@@ -101,6 +102,11 @@ fi
 mkdir -p "$STATE_DIR"
 chown bluezard:bluezard "$STATE_DIR"
 chmod 750 "$STATE_DIR"
+CODECS_ENV="${STATE_DIR}/bluealsa-codecs.env"
+if [[ -f "$CODECS_ENV" ]]; then
+  chown bluezard:bluezard "$CODECS_ENV"
+  chmod 640 "$CODECS_ENV"
+fi
 info "Files deployed."
 
 # ─── Update systemd unit ───────────────────────────────────────────────────

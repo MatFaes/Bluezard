@@ -24,6 +24,29 @@ _RESTART_DELAY = 2.0   # seconds between automatic restarts
 _STOP_TIMEOUT  = 3.0   # seconds to wait for graceful termination
 
 
+def _detect_profile_flag() -> str:
+    """Return the correct A2DP profile flag for the installed bluealsa-aplay.
+
+    BlueALSA ≤ 4.0 used --profile-a2dp (boolean).
+    BlueALSA ≥ 4.1 renamed it to --profile=a2dp (key=value).
+    We detect by inspecting the help text so the code works across both.
+    """
+    import subprocess
+    try:
+        result = subprocess.run(
+            ["bluealsa-aplay", "--help"],
+            capture_output=True, text=True, timeout=5,
+        )
+        if "--profile=" in (result.stdout + result.stderr):
+            return "--profile=a2dp"
+    except Exception:
+        pass
+    return "--profile-a2dp"
+
+
+_PROFILE_FLAG = _detect_profile_flag()
+
+
 class A2dpPlayerManager:
 
     def __init__(self) -> None:
@@ -164,7 +187,7 @@ class A2dpPlayerManager:
             proc = await asyncio.create_subprocess_exec(
                 "bluealsa-aplay",
                 f"--pcm={pcm}",
-                "--profile-a2dp",
+                _PROFILE_FLAG,
                 addr,
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.DEVNULL,

@@ -558,6 +558,43 @@ async def api_stream_metrics(address: str | None = None):
     return await get_stream_metrics(address)
 
 
+@app.get("/api/stream/codecs", dependencies=[Depends(require_auth)])
+async def api_system_codecs():
+    """Return A2DP sink codecs: supported by binary, configured, and active."""
+    from .stream_metrics import get_supported_codecs, get_configured_codecs, get_system_codecs
+
+    return {
+        "supported": get_supported_codecs(),
+        "configured": get_configured_codecs(),
+        "active": await get_system_codecs(),
+    }
+
+
+class CodecsSettingsRequest(BaseModel):
+    codecs: list[str]
+
+
+@app.post("/api/settings/codecs", response_model=ActionResponse, dependencies=[Depends(require_auth)])
+async def api_set_codecs(body: CodecsSettingsRequest):
+    """Update the BlueALSA codec list, reload systemd, and restart bluealsa."""
+    from .stream_metrics import set_system_codecs
+
+    try:
+        codecs = await set_system_codecs(body.codecs)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _ok(f"Codecs updated: {', '.join(codecs)} — bluealsa restarted")
+
+
+@app.get("/api/devices/{address}/codecs", dependencies=[Depends(require_auth)])
+async def api_get_device_codecs(address: str):
+    """Return available A2DP codecs for a device (requires an active PCM)."""
+    from .stream_metrics import get_device_codecs
+
+    codecs = await get_device_codecs(address)
+    return {"codecs": codecs}
+
+
 # ---------------------------------------------------------------------------
 # Diagnostics
 # ---------------------------------------------------------------------------

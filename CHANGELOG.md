@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.2.0 - 2026-05-30
+
+### Added
+- Add BlueALSA AAC, aptX, and aptX-HD build support with `scripts/bluealsa-install.sh`.
+- Add stream codec visibility and UI-managed codec preferences.
+- Add connected-only player lifecycle by default, with `BLUEZARD_PLAYER_MODE=always_ready` as the opt-in pre-start mode.
+
+### Changed
+- Advertise the Bluetooth adapter as a HiFi Audio Device during installation.
+- Bump the service worker cache so existing PWA clients refresh the updated UI.
+
+### Fixed
+- Apply codec settings through a BlueALSA wrapper instead of a fixed systemd command.
+- Validate codec settings against a strict allowlist and the installed BlueALSA binary.
+- Fall back to SBC-only codec support when BlueALSA codec detection is unavailable.
+- Install the BlueALSA codec build helper with the runtime scripts.
+- Ignore placeholder AVRCP track metadata such as `Unknown` and `Not Provided`.
+
 ## 0.1.1 - 2026-05-28
 
 ### Changed

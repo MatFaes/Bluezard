@@ -132,6 +132,7 @@ function withBtn(btn, promise) {
 
 let _confirmCancel = null;
 let _renameCancel = null;
+let _lastPairedHighlightTimer = null;
 
 const RENAME_ICON = `<svg class="detail-rename-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`;
 
@@ -430,7 +431,7 @@ function handleEvent(msg) {
         loadPlayers();
       }
       if (isPairingSuccess(data, previous)) {
-        state.lastPairedAddress = data.address;
+        highlightLastPairedDevice(data.address);
         state.selectedDeviceAddress = data.address;
         toast(`${deviceLabel(data)} paired. Connect it from Devices.`, 'success', 5500);
         stopPairMode();
@@ -453,6 +454,18 @@ function isPairingSuccess(device, previous) {
   if (!state.pairMode || !device.paired) return false;
   if (previous?.paired) return false;
   return !state.pairMode.knownPairedAddresses.has(device.address);
+}
+
+function highlightLastPairedDevice(address, duration = 5500) {
+  state.lastPairedAddress = address;
+  if (_lastPairedHighlightTimer) clearTimeout(_lastPairedHighlightTimer);
+  _lastPairedHighlightTimer = setTimeout(() => {
+    if (state.lastPairedAddress === address) {
+      state.lastPairedAddress = null;
+      renderDevices();
+    }
+    _lastPairedHighlightTimer = null;
+  }, duration);
 }
 
 // ---------------------------------------------------------------------------
@@ -559,6 +572,19 @@ function pipelineBar(label, valueText, ratio) {
   );
 }
 
+function codecBadgeClass(codec) {
+  if (!codec) return 'badge-inactive';
+  return codec.toLowerCase() === 'sbc' ? 'badge-warn' : 'badge-active';
+}
+
+function codecBadges(codecs) {
+  const wrap = el('div', { class: 'codec-badges' });
+  codecs.forEach(c => {
+    wrap.appendChild(el('span', { class: `badge badge-sm ${codecBadgeClass(c)}` }, c));
+  });
+  return wrap;
+}
+
 function renderMainPipeline() {
   const container = $('#main-pipeline');
   if (!container) return;
@@ -583,10 +609,16 @@ function renderMainPipeline() {
     el('span', { class: 'pipeline-label' }, 'Output'),
     el('span', { class: 'pipeline-codec' }, defaultOut)
   ));
+  if (_systemCodecs && _systemCodecs.length) {
+    container.appendChild(el('div', { class: 'pipeline-codec-row' },
+      el('span', { class: 'pipeline-label' }, 'Codecs'),
+      codecBadges(_systemCodecs)
+    ));
+  }
 }
 
 function renderMainDashboard() {
-  renderMainPipeline();
+  fetchSystemCodecs().then(() => renderMainPipeline());
 }
 
 function formatStreamMetric(value, formatted) {
@@ -607,8 +639,23 @@ function buildStreamMetricsRow(d) {
   );
   const jitter = formatStreamMetric(m.jitter_buffer_ms, `${m.jitter_buffer_ms} ms`);
   const throughput = formatStreamMetric(m.throughput_kbps, `${m.throughput_kbps} kbps`);
+  const codecDotClass = (c) => {
+    if (!c) return 'dot-gray';
+    if (c.toLowerCase() === 'sbc') return 'dot-amber';
+    return 'dot-green';
+  };
+  const codecEl = m.codec
+    ? el('span', { class: 'codec-quality' },
+        el('span', { class: `dot ${codecDotClass(m.codec)}` }),
+        m.codec
+      )
+    : '—';
 
   const metrics = el('div', { class: 'now-playing-metrics', 'data-addr': d.address },
+    el('div', { class: 'now-playing-metric' },
+      el('span', { class: 'now-playing-metric-label' }, 'Codec'),
+      el('span', { class: 'now-playing-metric-value' }, codecEl)
+    ),
     el('div', { class: 'now-playing-metric' },
       el('span', { class: 'now-playing-metric-label' }, 'Sample rate'),
       el('span', { class: 'now-playing-metric-value' }, sample)
@@ -633,8 +680,21 @@ function buildStreamMetricsRow(d) {
 }
 
 let _streamMetrics = {};
+let _deviceCodecs = {};
+let _systemCodecs = null;
 let _streamMetricsPoll = null;
 let _streamMetricsPollKey = '';
+
+async function fetchSystemCodecs() {
+  if (_systemCodecs !== null) return;
+  _systemCodecs = [];
+  try {
+    const r = await api('GET', '/api/stream/codecs');
+    _systemCodecs = r.active || [];
+  } catch {
+    _systemCodecs = [];
+  }
+}
 
 async function refreshStreamMetrics(addresses) {
   const addrs = [...addresses];
@@ -644,6 +704,15 @@ async function refreshStreamMetrics(addresses) {
       _streamMetrics[addr] = await api('GET', `/api/stream/metrics?address=${q}`);
     } catch {
       _streamMetrics[addr] = { available: false };
+    }
+    if (_streamMetrics[addr]?.available && !_deviceCodecs[addr]) {
+      try {
+        const q = encodeURIComponent(addr);
+        const r = await api('GET', `/api/devices/${q}/codecs`);
+        _deviceCodecs[addr] = r.codecs || [];
+      } catch {
+        _deviceCodecs[addr] = [];
+      }
     }
   }));
 }
@@ -1163,6 +1232,8 @@ function buildDeviceDetailContent(d) {
   };
   addSpec('MAC address', d.address);
   addSpec('Protocol', d.a2dp ? 'A2DP / AVRCP' : 'Bluetooth');
+  const activeCodec = _streamMetrics[d.address]?.codec;
+  if (activeCodec) addSpec('Codec', activeCodec);
   addSpec('Paired', d.paired ? 'Yes' : 'No');
   addSpec('Trusted', d.trusted ? 'Yes' : 'No');
   if (d.rssi != null) addSpec('Signal', `${d.rssi} dBm`);
@@ -1185,6 +1256,15 @@ function buildDeviceDetailContent(d) {
       el('span', { class: 'detail-output-value' }, _outputs.default_pcm || 'Default')
     ));
   }
+
+  const devCodecs = _deviceCodecs[d.address] || [];
+  if (devCodecs.length) {
+    wrap.appendChild(el('div', { class: 'detail-output' },
+      el('span', { class: 'detail-output-label' }, 'Codecs'),
+      codecBadges(devCodecs)
+    ));
+  }
+
   return wrap;
 }
 
@@ -1209,6 +1289,52 @@ function renderDeviceDetail() {
     }
     node.appendChild(buildDeviceDetailContent(d));
   }
+
+  if (d?.connected && d?.a2dp && _deviceCodecs[d.address] === undefined) {
+    _deviceCodecs[d.address] = [];
+    api('GET', `/api/devices/${encodeURIComponent(d.address)}/codecs`)
+      .then(r => {
+        _deviceCodecs[d.address] = r.codecs || [];
+        if (_deviceCodecs[d.address].length) renderDeviceDetail();
+      })
+      .catch(() => {});
+  }
+}
+
+let _deviceSort = { col: 'status', dir: 1 };
+
+function sortDevices(all) {
+  return [...all].sort((a, b) => {
+    const { col, dir } = _deviceSort;
+    let cmp = 0;
+    if (col === 'name') {
+      cmp = deviceLabel(a).localeCompare(deviceLabel(b));
+    } else {
+      if (a.connected !== b.connected) cmp = a.connected ? -1 : 1;
+      else if ((a.paired || a.trusted) !== (b.paired || b.trusted))
+        cmp = (a.paired || a.trusted) ? -1 : 1;
+      else cmp = (b.last_seen || 0) - (a.last_seen || 0);
+    }
+    return cmp * dir;
+  });
+}
+
+function initDeviceSortHeaders() {
+  const setSort = (col) => {
+    if (_deviceSort.col === col) _deviceSort.dir *= -1;
+    else _deviceSort = { col, dir: 1 };
+    renderDevices();
+  };
+  $('#sort-name')?.addEventListener('click', () => setSort('name'));
+  $('#sort-status')?.addEventListener('click', () => setSort('status'));
+}
+
+function updateSortArrows() {
+  const arrow = (col) => _deviceSort.col === col ? (_deviceSort.dir === 1 ? ' ▲' : ' ▼') : '';
+  const nameBtn = $('#sort-name');
+  const statusBtn = $('#sort-status');
+  if (nameBtn) nameBtn.textContent = 'Device' + arrow('name');
+  if (statusBtn) statusBtn.textContent = 'Last seen' + arrow('status');
 }
 
 function renderDevices() {
@@ -1219,20 +1345,13 @@ function renderDevices() {
   ensureDeviceSelection(all);
 
   const listEl = $('#device-list');
-  const sorted = [...all].sort((a, b) => {
-    if (a.connected !== b.connected) return a.connected ? -1 : 1;
-    const aKnown = a.paired || a.trusted;
-    const bKnown = b.paired || b.trusted;
-    if (aKnown !== bKnown) return aKnown ? -1 : 1;
-    return deviceLabel(a).localeCompare(deviceLabel(b));
-  });
-
+  updateSortArrows();
   if (listEl) {
     if (all.length === 0) {
       listEl.innerHTML = '<div class="empty compact-empty">No devices found — use System Controls to pair</div>';
     } else {
       listEl.innerHTML = '';
-      for (const d of sorted) listEl.appendChild(buildHistoryRow(d));
+      for (const d of sortDevices(all)) listEl.appendChild(buildHistoryRow(d));
     }
   }
 
@@ -1297,6 +1416,58 @@ function setTab(tab) {
 // Settings rendering
 // ---------------------------------------------------------------------------
 
+let _codecSettings = null;      // null = not fetched, false = fetching, object = loaded
+
+async function loadCodecSettings() {
+  if (_codecSettings === false) return;
+  _codecSettings = false;
+  try {
+    _codecSettings = await api('GET', '/api/stream/codecs');
+  } catch {
+    _codecSettings = null;
+  }
+  renderSettings();
+}
+
+function buildCodecCheckboxes() {
+  if (!_codecSettings) return null;
+  const { supported, configured } = _codecSettings;
+  const wrap = el('div', { class: 'codec-checkboxes' });
+  supported.forEach(codec => {
+    const isSbc = codec === 'SBC';
+    const checked = configured.includes(codec);
+    const label = el('label', { class: `codec-checkbox-label${isSbc ? ' codec-checkbox-locked' : ''}` });
+    const cb = el('input', { type: 'checkbox' });
+    cb.checked = checked;
+    cb.disabled = isSbc;
+    cb.dataset.codec = codec;
+    label.appendChild(cb);
+    label.appendChild(document.createTextNode(codec));
+    wrap.appendChild(label);
+  });
+  const btn = el('button', { type: 'button', class: 'btn btn-default btn-sm' }, 'Apply');
+  btn.addEventListener('click', async () => {
+    const selected = [...wrap.querySelectorAll('input[type=checkbox]')]
+      .filter(cb => cb.checked)
+      .map(cb => cb.dataset.codec);
+    btn.disabled = true;
+    btn.textContent = 'Applying…';
+    try {
+      await api('POST', '/api/settings/codecs', { codecs: selected });
+      _codecSettings = null;
+      toast('Codecs updated — bluealsa restarted', 'success');
+      await loadCodecSettings();
+    } catch (e) {
+      toast('Failed to update codecs', 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Apply';
+    }
+  });
+  wrap.appendChild(btn);
+  return wrap;
+}
+
 function renderSettings() {
   const container = $('#settings-container');
   if (container) {
@@ -1306,6 +1477,16 @@ function renderSettings() {
       'Disconnects other audio sources when a new A2DP player appears.',
       buildExclusiveSinkToggle()
     ));
+
+    if (_codecSettings === null || _codecSettings === false) loadCodecSettings();
+    const codecControl = buildCodecCheckboxes();
+    if (codecControl) {
+      container.appendChild(settingRow(
+        'Bluetooth codecs',
+        'Codecs offered to connecting devices. SBC is always enabled.',
+        codecControl
+      ));
+    }
 
     const defaultOutput = _outputs?.default_pcm || 'no default PCM';
     const outputCount = _outputs?.cards?.length ?? 0;
@@ -1990,6 +2171,7 @@ document.addEventListener('DOMContentLoaded', () => {
     restoreTokenCookie();
   }
 
+  initDeviceSortHeaders();
   connectWS();
   loadOutputs();
   loadExclusiveSink();

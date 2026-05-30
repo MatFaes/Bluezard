@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import logging
+import re
+import subprocess
+from pathlib import Path
 from typing import Any
 
 from dbus_next import Variant
@@ -72,6 +75,197 @@ def estimate_sbc_bitrate_kbps(config: bytes, sample_rate: int) -> int | None:
     return max(1, bitrate_bps // 1000)
 
 
+def estimate_aac_bitrate_kbps(config: bytes) -> int | None:
+    """Estimate AAC max bitrate from A2DP MPEG-2,4 AAC config blob (6 bytes).
+
+    Bytes 3-5: bit 23 = VBR flag, bits 22-0 = max bitrate in bits/s.
+    A value of 0 means no constraint — return None in that case.
+    """
+    if len(config) < 6:
+        return None
+    bitrate_bps = ((config[3] & 0x7F) << 16) | (config[4] << 8) | config[5]
+    return max(1, bitrate_bps // 1000) if bitrate_bps else None
+
+
+def estimate_aptx_bitrate_kbps(sample_rate: int) -> int | None:
+    """Estimate aptX bitrate: 16-bit stereo at 4:1 compression ratio."""
+    if not sample_rate:
+        return None
+    return sample_rate * 16 * 2 // 4 // 1000
+
+
+def estimate_aptxhd_bitrate_kbps() -> int:
+    """aptX-HD fixed bitrate: 24-bit stereo at ~4:1, standardised at 576 kbps."""
+    return 576
+
+
+BLUEALSA_DAEMON      = "/usr/local/bin/bluealsad"
+BLUEALSA_CODECS_ENV  = "/var/lib/bluezard/bluealsa-codecs.env"
+_BLUEALSA_DAEMON_CANDIDATES = [BLUEALSA_DAEMON, "/usr/bin/bluealsad", "bluealsad"]
+_SINK_CODECS_ORDER   = ["SBC", "AAC", "aptX", "aptX-HD"]
+_CODEC_ALIASES = {
+    "sbc": "SBC",
+    "aac": "AAC",
+    "mpeg-2,4 aac": "AAC",
+    "mpeg-2, 4 aac": "AAC",
+    "aptx": "aptX",
+    "aptx-hd": "aptX-HD",
+    "aptx hd": "aptX-HD",
+}
+
+
+def get_supported_codecs() -> list[str]:
+    """Return A2DP sink codecs compiled into the bluealsad binary."""
+    for daemon in _BLUEALSA_DAEMON_CANDIDATES:
+        try:
+            result = subprocess.run(
+                [daemon, "--help"], capture_output=True, text=True, timeout=5
+            )
+        except FileNotFoundError:
+            continue
+        except Exception as exc:
+            logger.debug("Could not inspect BlueALSA codecs from %s: %s", daemon, exc)
+            continue
+
+        out = f"{result.stdout}\n{result.stderr}"
+        m = re.search(r"a2dp-sink:\s*(.+)", out)
+        if not m:
+            continue
+        codecs = _known_codecs_from_help(m.group(1))
+        if "SBC" not in codecs:
+            codecs.insert(0, "SBC")
+        return codecs
+
+    return ["SBC"]
+
+
+def _canonical_codec(raw: str) -> str | None:
+    return _CODEC_ALIASES.get(str(raw).strip().lower())
+
+
+def _known_codecs_from_help(text: str) -> list[str]:
+    """Extract the codecs Bluezard can manage from a BlueALSA help line."""
+    codecs = []
+    checks = {
+        "SBC": r"\bSBC\b",
+        "AAC": r"\bAAC\b",
+        "aptX": r"\baptX\b(?!-?HD)",
+        "aptX-HD": r"\baptX-?HD\b",
+    }
+    for codec in _SINK_CODECS_ORDER:
+        if re.search(checks[codec], text, flags=re.IGNORECASE):
+            codecs.append(codec)
+    return codecs
+
+
+def _normalize_codecs(codecs: list[str], supported: list[str] | None) -> list[str]:
+    """Return canonical, de-duplicated codec names with SBC first."""
+    supported_set = set(supported) if supported is not None else set(_SINK_CODECS_ORDER)
+    normalized = ["SBC"]
+    for raw in codecs:
+        codec = _canonical_codec(raw)
+        if codec is None:
+            raise ValueError(f"Unsupported codec: {raw}")
+        if codec not in supported_set:
+            raise ValueError(f"Codec not supported by BlueALSA: {codec}")
+        if codec not in normalized:
+            normalized.append(codec)
+    return normalized
+
+
+def get_configured_codecs() -> list[str]:
+    """Return the codec list stored in /var/lib/bluezard/bluealsa-codecs.env."""
+    try:
+        text = Path(BLUEALSA_CODECS_ENV).read_text()
+        m = re.search(r"BLUEALSA_CODECS=(.+)", text)
+        if m:
+            return _normalize_codecs(re.findall(r"-c\s+(\S+)", m.group(1)), supported=None)
+    except Exception:
+        pass
+    return ["SBC"]
+
+
+async def set_system_codecs(codecs: list[str]) -> list[str]:
+    """Write codec prefs to /var/lib/bluezard/ and restart bluealsa via D-Bus systemd.
+
+    Uses polkit to authorize the restart without NoNewPrivileges bypass.
+    """
+    codecs = _normalize_codecs(codecs, supported=get_supported_codecs())
+    flags = " ".join(f"-c {c}" for c in codecs)
+    path = Path(BLUEALSA_CODECS_ENV)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"BLUEALSA_CODECS={flags}\n")
+
+    bus = None
+    try:
+        bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
+        intro = await bus.introspect("org.freedesktop.systemd1", "/org/freedesktop/systemd1")
+        systemd = bus.get_proxy_object("org.freedesktop.systemd1", "/org/freedesktop/systemd1", intro)
+        manager = systemd.get_interface("org.freedesktop.systemd1.Manager")
+        await manager.call_restart_unit("bluealsa.service", "replace")
+    finally:
+        if bus is not None:
+            bus.disconnect()
+    return codecs
+
+
+async def get_system_codecs() -> list[str]:
+    """Return A2DP sink codec names supported by the running BlueALSA daemon."""
+    bus = None
+    try:
+        bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
+        intro = await bus.introspect(BLUEALSA_SERVICE, BLUEALSA_ROOT)
+        root = bus.get_proxy_object(BLUEALSA_SERVICE, BLUEALSA_ROOT, intro)
+        props = root.get_interface("org.freedesktop.DBus.Properties")
+        codecs = _unpack(await props.call_get("org.bluealsa.Manager1", "Codecs"))
+        return [c.split(":", 1)[1] for c in codecs if c.startswith("A2DP-sink:")]
+    except Exception as exc:
+        logger.debug("get_system_codecs failed: %s", exc)
+        return []
+    finally:
+        if bus is not None:
+            bus.disconnect()
+
+
+async def _find_pcm_path(bus: Any, address: str) -> str | None:
+    """Return the BlueALSA D-Bus object path for the A2DP sink PCM of a device."""
+    intro = await bus.introspect(BLUEALSA_SERVICE, BLUEALSA_ROOT)
+    root = bus.get_proxy_object(BLUEALSA_SERVICE, BLUEALSA_ROOT, intro)
+    manager = root.get_interface(OBJ_MANAGER_IFACE)
+    objects = _unpack(await manager.call_get_managed_objects())
+    target = address.upper()
+    for path, ifaces in objects.items():
+        props = ifaces.get(PCM_IFACE)
+        if not props:
+            continue
+        dev = pcm_device_address(_unpack(props).get("Device"))
+        transport = _unpack(props).get("Transport", "")
+        if dev == target and "A2DP" in str(transport).upper():
+            return path
+    return None
+
+
+async def get_device_codecs(address: str) -> list[str]:
+    """Return available codec names for a device via BlueALSA GetCodecs."""
+    bus = None
+    try:
+        bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
+        path = await _find_pcm_path(bus, address)
+        if not path:
+            return []
+        intro = await bus.introspect(BLUEALSA_SERVICE, path)
+        pcm = bus.get_proxy_object(BLUEALSA_SERVICE, path, intro)
+        iface = pcm.get_interface(PCM_IFACE)
+        result = _unpack(await iface.call_get_codecs())
+        return list(result.keys()) if isinstance(result, dict) else []
+    except Exception as exc:
+        logger.debug("GetCodecs failed for %s: %s", address, exc)
+        return []
+    finally:
+        if bus is not None:
+            bus.disconnect()
+
+
 async def get_stream_metrics(address: str | None = None) -> dict[str, Any]:
     """Return stream metrics for a device address, or the best active PCM."""
     empty: dict[str, Any] = {
@@ -120,8 +314,12 @@ async def get_stream_metrics(address: str | None = None) -> dict[str, Any]:
         matched.sort(key=lambda item: (not item[1], item[0]))
         dev, running, props = matched[0]
 
-        sampling = props.get("Sampling")
-        delay = props.get("Delay")
+        # "Rate" (v4.1+) replaces "Sampling" (v4.0)
+        sampling = props.get("Rate") or props.get("Sampling")
+        # Total latency = transport delay + client buffer delay (v4.2+ splits these)
+        delay = props.get("Delay") or 0
+        client_delay = props.get("ClientDelay") or 0
+        total_delay = delay + client_delay
         codec = props.get("Codec")
         config = props.get("CodecConfiguration") or b""
 
@@ -129,17 +327,18 @@ async def get_stream_metrics(address: str | None = None) -> dict[str, Any]:
             "available": True,
             "address": dev,
             "sample_rate_hz": int(sampling) if sampling else None,
-            "jitter_buffer_ms": round(float(delay) / 10.0, 1) if delay is not None else None,
+            "jitter_buffer_ms": round(float(total_delay) / 10.0, 1) if total_delay else None,
             "throughput_kbps": None,
             "codec": str(codec) if codec else None,
         }
 
         if result["sample_rate_hz"] and codec:
             codec_name = str(codec).upper()
+            cfg = bytes(config) if isinstance(config, (bytes, bytearray)) else b""
             if codec_name == "SBC":
-                if isinstance(config, (bytes, bytearray)) and len(config) >= 4:
+                if len(cfg) >= 4:
                     result["throughput_kbps"] = estimate_sbc_bitrate_kbps(
-                        bytes(config), result["sample_rate_hz"]
+                        cfg, result["sample_rate_hz"]
                     )
                 else:
                     # Some BlueALSA builds omit CodecConfiguration while streaming.
@@ -147,6 +346,12 @@ async def get_stream_metrics(address: str | None = None) -> dict[str, Any]:
                         bytes([0x21, 0x15, 0x02, 0x35]),
                         result["sample_rate_hz"],
                     )
+            elif codec_name == "AAC":
+                result["throughput_kbps"] = estimate_aac_bitrate_kbps(cfg)
+            elif codec_name == "APTX":
+                result["throughput_kbps"] = estimate_aptx_bitrate_kbps(result["sample_rate_hz"])
+            elif codec_name == "APTX-HD":
+                result["throughput_kbps"] = estimate_aptxhd_bitrate_kbps()
 
         return result
     except Exception as exc:

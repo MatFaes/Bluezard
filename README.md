@@ -24,7 +24,7 @@ PulseAudio, or any desktop-session dependency.
 - **One-tap pairing** — "Add device" makes the Pi visible for 3 minutes; auto-trusts after pairing
 - **Dashboard layout** — sidebar navigation (Dashboard, Devices, Settings), Now Playing card, Audio Pipeline summary, persistent bottom player bar
 - **Now Playing** — real-time track title, artist, album from AVRCP (Spotify, Apple Music, etc.)
-- **Stream metrics** — sample rate, BlueALSA buffer delay, and SBC throughput estimate while a device is streaming
+- **Stream metrics** — active codec (with quality indicator), sample rate, BlueALSA buffer delay, and SBC throughput estimate while a device is streaming
 - **Playback controls** — Play / Pause / Next / Previous from the web UI and bottom player bar
 - **Volume control** — per-device ALSA volume slider, synced with external changes
 - **Multi-output routing** — assign each device to a different ALSA output from Devices in advanced mode
@@ -148,6 +148,49 @@ To verify which ALSA card to use:
 ```bash
 aplay -l
 ```
+
+---
+
+## Audio Codecs
+
+Bluezard displays the active Bluetooth codec in the stream metrics panel (codec name with a quality indicator: green for AAC/aptX/LDAC, amber for SBC).
+
+Codec negotiation is handled automatically by BlueALSA and the remote device — the best codec supported by both sides is selected at connection time.
+
+### Codec quality ranking
+
+| Codec | Quality | Typical devices |
+|---|---|---|
+| LDAC | Excellent | Sony Android devices |
+| aptX HD | Very good | High-end Android |
+| aptX | Good | Mid/high-end Android |
+| AAC | Good | iPhone, iPad, Mac |
+| SBC | Baseline | All devices (mandatory fallback) |
+
+### Codec support in BlueALSA
+
+The `bluez-alsa-utils` package from Debian Bookworm only includes **SBC**. A dedicated install script builds BlueALSA from source and enables AAC, aptX, and aptX-HD:
+
+```bash
+sudo bash scripts/bluealsa-install.sh
+```
+
+The script:
+1. Installs build dependencies (`libfdk-aac-dev`, `libopenaptx-dev`, etc.)
+2. Clones and compiles [BlueALSA](https://github.com/Arkq/bluez-alsa) from source
+3. Installs binaries to `/usr/local/bin/` (system package in `/usr/bin/` untouched)
+4. Creates a systemd override that reads Bluezard's UI-managed codec settings
+5. Restarts `bluealsa.service`
+
+If you already have the sources checked out:
+
+```bash
+sudo bash scripts/bluealsa-install.sh --source=/path/to/bluez-alsa
+```
+
+> **LDAC note:** LDAC *decoding* (receiving audio from a phone) requires `libldacBT-dec`, which is not available in Debian repos. LDAC is therefore not supported as an A2DP sink codec.
+
+> **AAC note:** `libfdk-aac` is patent-encumbered, which is why Debian ships BlueALSA without it by default. The library is available in the `non-free` component.
 
 ---
 

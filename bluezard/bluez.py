@@ -478,11 +478,18 @@ class BluezManager:
             if _device_path_from_player(player_path) == path:
                 player_status = player_props.get("Status")
                 raw_track = player_props.get("Track") or {}
-                if raw_track.get("Title") or raw_track.get("Artist"):
+                _EMPTY = {"Not Provided", "Unknown", ""}
+
+                def _field(v: str | None) -> str | None:
+                    return None if (v is None or v in _EMPTY) else v
+
+                title = _field(raw_track.get("Title"))
+                artist = _field(raw_track.get("Artist"))
+                if title or artist:
                     track = TrackModel(
-                        title=raw_track.get("Title") or None,
-                        artist=raw_track.get("Artist") or None,
-                        album=raw_track.get("Album") or None,
+                        title=title,
+                        artist=artist,
+                        album=_field(raw_track.get("Album")),
                         duration=raw_track.get("Duration"),
                         artwork=_read_artwork(raw_track.get("Image")),
                     )

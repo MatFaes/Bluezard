@@ -122,10 +122,12 @@ BlueZ and the remote device negotiate the best available codec:
 - **SBC** — baseline, always available
 - **AAC** — Apple devices prefer this; requires `bluez-alsa` compiled with AAC support
 - **aptX / aptX HD** — Android devices; requires proprietary codec support
-- **LDAC** — Sony high-quality; requires Sony LDAC plugin
+- **LDAC** — Sony high-quality; not enabled by Bluezard's helper script
 
-Debian Bookworm's `bluez-alsa-utils` includes SBC. For AAC/aptX/LDAC, compile
-bluez-alsa from source: https://github.com/arkq/bluez-alsa
+Debian Bookworm's `bluez-alsa-utils` includes SBC. Bluezard's helper script can
+compile bluez-alsa with AAC, aptX, and aptX-HD support. LDAC sink support requires
+additional LDAC decoder support that is not available from Debian's standard
+repositories.
 
 ## Bluetooth Adapter
 

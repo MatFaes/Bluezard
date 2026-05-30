@@ -33,6 +33,7 @@ install_runtime_files() {
   cp "${REPO_DIR}/scripts/show-qr.sh" \
      "${REPO_DIR}/scripts/update.sh" \
      "${REPO_DIR}/scripts/uninstall.sh" \
+     "${REPO_DIR}/scripts/bluealsa-install.sh" \
      "$stage/scripts/"
   cp "${REPO_DIR}/systemd/bluezard.service" "$stage/systemd/"
 
@@ -451,6 +452,26 @@ else
   info ".env already exists — updated DEFAULT_PCM to ${PCM_DEVICE}."
 fi
 
+# ─── Bluetooth device class ────────────────────────────────────────────────
+section "Bluetooth configuration"
+
+BT_CONF=/etc/bluetooth/main.conf
+# Set device class to HiFi Audio Device (Audio/Video major, HiFi Audio minor).
+# Prevents Android from showing a "connection problem" warning when connecting
+# to a pure A2DP sink that doesn't expose HFP/HSP profiles.
+if [[ ! -f "$BT_CONF" ]] || ! grep -q "^Class" "$BT_CONF"; then
+  # Insert Class under [General], creating the section if needed
+  if grep -q "^\[General\]" "$BT_CONF" 2>/dev/null; then
+    sed -i '/^\[General\]/a Class = 0x240428' "$BT_CONF"
+  else
+    printf '[General]\nClass = 0x240428\n' | cat - "$BT_CONF" > /tmp/bt_main.conf \
+      && mv /tmp/bt_main.conf "$BT_CONF"
+  fi
+  info "Bluetooth device class set to 0x240428 (HiFi Audio Device)."
+else
+  info "Bluetooth device class already configured — skipping."
+fi
+
 # ─── Systemd units ─────────────────────────────────────────────────────────
 section "Systemd service units"
 
@@ -461,6 +482,30 @@ if systemctl is-enabled bluealsa-aplay.service &>/dev/null; then
   systemctl disable --now bluealsa-aplay.service 2>/dev/null || true
   info "Disabled static bluealsa-aplay.service (Bluezard manages players per-device)."
 fi
+
+# Allow the bluezard service user to restart bluealsa via polkit + D-Bus systemd.
+# This avoids sudo and is compatible with NoNewPrivileges=yes in the service unit.
+POLKIT_DIR=/etc/polkit-1/rules.d
+mkdir -p "$POLKIT_DIR"
+cat > "${POLKIT_DIR}/50-bluezard-bluealsa.rules" << 'POLKIT'
+polkit.addRule(function(action, subject) {
+  if (action.id === 'org.freedesktop.systemd1.manage-units' &&
+      action.lookup('unit') === 'bluealsa.service' &&
+      subject.user === 'bluezard') {
+    return polkit.Result.YES;
+  }
+});
+POLKIT
+info "Polkit rule written: ${POLKIT_DIR}/50-bluezard-bluealsa.rules"
+
+# Write initial codec env file if absent (bluealsa-install.sh may have set it already)
+CODECS_ENV="${STATE_DIR}/bluealsa-codecs.env"
+if [[ ! -f "$CODECS_ENV" ]]; then
+  echo 'BLUEALSA_CODECS=-c SBC' > "$CODECS_ENV"
+  info "Created ${CODECS_ENV} (SBC only — run scripts/bluealsa-install.sh for AAC/aptX)."
+fi
+chown "${SERVICE_USER}:${SERVICE_USER}" "$CODECS_ENV"
+chmod 640 "$CODECS_ENV"
 
 systemctl daemon-reload
 

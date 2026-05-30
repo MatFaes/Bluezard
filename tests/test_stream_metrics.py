@@ -1,4 +1,14 @@
-from bluezard.stream_metrics import estimate_sbc_bitrate_kbps, pcm_device_address
+import subprocess
+
+import pytest
+
+from bluezard.stream_metrics import (
+    _normalize_codecs,
+    estimate_sbc_bitrate_kbps,
+    get_configured_codecs,
+    get_supported_codecs,
+    pcm_device_address,
+)
 
 
 def test_pcm_device_address_from_bluez_object_path():
@@ -21,3 +31,44 @@ def test_estimate_sbc_bitrate_kbps_returns_positive_value():
     kbps = estimate_sbc_bitrate_kbps(config, 48000)
     assert kbps is not None
     assert kbps > 100
+
+
+def test_supported_codecs_falls_back_to_sbc(monkeypatch):
+    def fake_run(*args, **kwargs):
+        raise FileNotFoundError
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    assert get_supported_codecs() == ["SBC"]
+
+
+def test_supported_codecs_parses_known_bluealsa_codecs(monkeypatch):
+    def fake_run(*args, **kwargs):
+        return subprocess.CompletedProcess(
+            args[0],
+            0,
+            stdout="",
+            stderr="Available BT audio codecs:\n  a2dp-sink: SBC, MPEG-2,4 AAC, aptX, aptX-HD\n",
+        )
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    assert get_supported_codecs() == ["SBC", "AAC", "aptX", "aptX-HD"]
+
+
+def test_normalize_codecs_rejects_unknown_codec():
+    with pytest.raises(ValueError):
+        _normalize_codecs(["SBC", "LDAC"], supported=["SBC", "AAC"])
+
+
+def test_normalize_codecs_rejects_unsupported_codec():
+    with pytest.raises(ValueError):
+        _normalize_codecs(["AAC"], supported=["SBC"])
+
+
+def test_configured_codecs_are_sanitized(tmp_path, monkeypatch):
+    config = tmp_path / "bluealsa-codecs.env"
+    config.write_text("BLUEALSA_CODECS=-c AAC -c aptX -c AAC\n", encoding="utf-8")
+    monkeypatch.setattr("bluezard.stream_metrics.BLUEALSA_CODECS_ENV", str(config))
+
+    assert get_configured_codecs() == ["SBC", "AAC", "aptX"]

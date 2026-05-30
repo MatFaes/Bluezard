@@ -1,7 +1,3 @@
-.env
-.env.*
-!.env.example
-
 __pycache__/
 *.py[cod]
 *.egg-info/
@@ -25,3 +21,5 @@ Thumbs.db
 !CHANGELOG.md
 !docs/**/*.md
 
+.*
+!.env.example
