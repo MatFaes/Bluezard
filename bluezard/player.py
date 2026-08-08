@@ -13,15 +13,22 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import re
 import time
 from collections import defaultdict
 from contextlib import suppress
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
 
 _RESTART_DELAY = 2.0   # seconds between automatic restarts
 _STOP_TIMEOUT  = 3.0   # seconds to wait for graceful termination
+_SOFTVOL_PCM = "bluezard_playback"
+_SOFTVOL_CONTROL = "Bluezard"
+_STATE_DIR = Path(os.environ.get("BLUEZARD_STATE_DIR", "/var/lib/bluezard"))
+_ASOUND_RC = _STATE_DIR / ".asoundrc"
 
 
 def _detect_profile_flag() -> str:
@@ -45,6 +52,36 @@ def _detect_profile_flag() -> str:
 
 
 _PROFILE_FLAG = _detect_profile_flag()
+
+
+def _alsa_card_from_pcm(pcm: str) -> str | None:
+    """Extract ALSA card id/number from a PCM string like plughw:C20,0."""
+    m = re.search(r"(?:plug)?hw:(?:CARD=)?([^,:]+)", pcm)
+    return m.group(1) if m else None
+
+
+def _write_softvol_asoundrc(slave_pcm: str) -> None:
+    """Write a per-process ALSA softvol wrapper around the configured output."""
+    escaped = slave_pcm.replace("\\", "\\\\").replace('"', '\\"')
+    card = _alsa_card_from_pcm(slave_pcm)
+    control = f'        name "{_SOFTVOL_CONTROL}"\n'
+    if card is not None:
+        # Prefer numeric card ids in softvol config when possible.
+        if card.isdigit():
+            control += f"        card {card}\n"
+        else:
+            control += f'        card "{card}"\n'
+    content = (
+        f"pcm.{_SOFTVOL_PCM} {{\n"
+        f"    type softvol\n"
+        f'    slave.pcm "{escaped}"\n'
+        f"    control {{\n"
+        f"{control}"
+        f"    }}\n"
+        f"}}\n"
+    )
+    _STATE_DIR.mkdir(parents=True, exist_ok=True)
+    _ASOUND_RC.write_text(content, encoding="utf-8")
 
 
 class A2dpPlayerManager:
@@ -184,17 +221,31 @@ class A2dpPlayerManager:
             logger.warning("No PCM configured for %s — player not started", addr)
             return
         try:
-            proc = await asyncio.create_subprocess_exec(
+            _write_softvol_asoundrc(pcm)
+            cmd = [
                 "bluealsa-aplay",
-                f"--pcm={pcm}",
-                _PROFILE_FLAG,
-                addr,
+                f"--pcm={_SOFTVOL_PCM}",
+                "--volume=mixer",
+                f"--mixer-control={_SOFTVOL_CONTROL}",
+            ]
+            card = _alsa_card_from_pcm(pcm)
+            if card:
+                cmd.append(f"--mixer-device=hw:{card}")
+            cmd.extend([_PROFILE_FLAG, addr])
+            env = os.environ.copy()
+            env["HOME"] = str(_STATE_DIR)
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.DEVNULL,
+                env=env,
             )
             self._procs[addr] = proc
             self._stats[addr]["last_started_at"] = time.time()
-            logger.info("Started bluealsa-aplay for %s → %s (pid %d)", addr, pcm, proc.pid)
+            logger.info(
+                "Started bluealsa-aplay for %s → %s via softvol (pid %d)",
+                addr, pcm, proc.pid,
+            )
         except FileNotFoundError:
             logger.error("bluealsa-aplay not found in PATH")
         except Exception as exc:

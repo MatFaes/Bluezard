@@ -1969,7 +1969,7 @@ function startVolumePoller(address, sliderEl, labelEl) {
         }
       }
     } catch {}
-  }, 5000);
+  }, 1500);
 }
 
 function stopVolumePoller(address) {

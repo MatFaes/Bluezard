@@ -8,7 +8,18 @@ from bluezard.stream_metrics import (
     get_configured_codecs,
     get_supported_codecs,
     pcm_device_address,
+    volume_bluealsa_to_pct,
+    volume_pct_to_bluealsa,
 )
+
+
+def test_volume_pct_round_trip():
+    assert volume_pct_to_bluealsa(0) == 0
+    assert volume_pct_to_bluealsa(100) == 127
+    assert volume_bluealsa_to_pct(127) == 100
+    assert volume_bluealsa_to_pct(0) == 0
+    assert volume_bluealsa_to_pct(102) == 80
+    assert volume_pct_to_bluealsa(80) == 102
 
 
 def test_pcm_device_address_from_bluez_object_path():

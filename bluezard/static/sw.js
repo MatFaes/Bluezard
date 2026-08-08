@@ -6,7 +6,7 @@
  * "Reconnecting…" until the Pi is reachable again.
  */
 
-const CACHE = 'bluezard-v23';
+const CACHE = 'bluezard-v24';
 
 const PRECACHE = [
   '/',

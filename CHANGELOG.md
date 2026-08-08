@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.1 - 2026-08-08
+
+### Fixed
+- Fix volume so the UI slider changes loudness while phone Absolute Volume / AVRCP stays in sync (`SoftVolume` off + ALSA softvol via `bluealsa-aplay --volume=mixer`).
+- Accept iOS SSP `RequestConfirmation` during an active pairing window.
+
+### Changed
+- Drive BlueALSA volume over D-Bus Absolute Volume instead of `amixer`.
+- Poll device volume more frequently so the UI tracks phone volume changes sooner.
+- Update volume troubleshooting for Absolute Volume and the `Bluezard` softvol control.
+
 ## 0.2.0 - 2026-05-30
 
 ### Added

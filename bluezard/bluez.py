@@ -78,6 +78,15 @@ class _BlueZAgent(ServiceInterface):
         logger.debug("Agent: RequestAuthorization from %s accepted", device)
 
     @dbus_method()
+    def RequestConfirmation(self, device: 'o', passkey: 'u'):  # noqa: F821
+        # iOS devices call this even for NoInputNoOutput agents (SSP numeric comparison).
+        # Auto-accept during the active pairing window; the user already initiated pairing.
+        if not self._is_allowed(device, None):
+            logger.warning("Agent: RequestConfirmation from %s passkey=%d rejected", device, passkey)
+            raise DBusError("org.bluez.Error.Rejected", "Pairing window is not active")
+        logger.info("Agent: RequestConfirmation from %s passkey=%06d accepted", device, passkey)
+
+    @dbus_method()
     def AuthorizeService(self, device: 'o', uuid: 's'):  # noqa: F821
         if not self._is_allowed(device, uuid):
             logger.warning("Agent: AuthorizeService %s for %s rejected", uuid, device)

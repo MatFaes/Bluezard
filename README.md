@@ -2,6 +2,8 @@
 
 **BlueZ Audio Receiver Daemon**
 
+Bluetooth Audio Receiver for Raspberry Pi and Linux
+
 Bluezard turns a headless Linux machine into a managed Bluetooth audio receiver
 with a clean web interface. It is Raspberry Pi friendly, but not Pi-specific:
 the real requirements are BlueZ, BlueALSA, ALSA, systemd/D-Bus, Python 3.11,

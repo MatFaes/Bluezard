@@ -87,81 +87,32 @@ async def get_alsa_cards() -> list[dict]:
     return cards
 
 
-async def _bluealsa_control_name(address: str) -> str | None:
-    """Find the BlueALSA mixer control name for a device address."""
-    import re
-    out = await _run(["amixer", "-D", "bluealsa", "scontrols"])
-    # e.g. "Simple mixer control 'motorola edge 50 fusi - A2DP',0"
-    for line in out.splitlines():
-        m = re.search(r"'([^']+)'", line)
-        if m:
-            return m.group(1)
-    return None
-
-
 async def get_device_volume(address: str) -> int | None:
-    """Get BlueALSA volume for a specific connected device (0–100)."""
-    import re
-    dev_str = f"bluealsa:DEV={address.upper()}" if address else "bluealsa"
-    out = await _run(["amixer", "-D", dev_str, "scontrols"])
-    for line in out.splitlines():
-        m = re.search(r"'([^']+)'", line)
-        if m:
-            out2 = await _run(["amixer", "-D", dev_str, "sget", m.group(1)])
-            m2 = re.search(r'\[(\d+)%\]', out2)
-            if m2:
-                return int(m2.group(1))
-    return None
+    """Get BlueALSA PCM volume for a connected device (0–100)."""
+    from bluezard.stream_metrics import get_device_volume as _get_device_volume
+
+    return await _get_device_volume(address)
 
 
 async def set_device_volume(address: str, volume: int) -> None:
-    """Set BlueALSA volume for a specific connected device (0–100)."""
-    import re
-    pct = f"{max(0, min(100, volume))}%"
-    if address:
-        dev_str = f"bluealsa:DEV={address.upper()}"
-        out = await _run(["amixer", "-D", dev_str, "scontrols"])
-        for line in out.splitlines():
-            m = re.search(r"'([^']+)'", line)
-            if m:
-                await _run(["amixer", "-D", dev_str, "sset", m.group(1), pct])
-    else:
-        # No specific device — set all BlueALSA controls + hardware fallback
-        out = await _run(["amixer", "-D", "bluealsa", "scontrols"])
-        for line in out.splitlines():
-            m = re.search(r"'([^']+)'", line)
-            if m:
-                await _run(["amixer", "-D", "bluealsa", "sset", m.group(1), pct])
-        out2 = await _run(["amixer", "scontrols"])
-        for line in out2.splitlines():
-            m = re.search(r"'([^']+)'", line)
-            if m:
-                await _run(["amixer", "sset", m.group(1), pct])
+    """Set BlueALSA PCM volume for a connected device (0–100)."""
+    from bluezard.stream_metrics import set_device_volume as _set_device_volume
+
+    await _set_device_volume(address, volume)
 
 
 async def get_volume() -> int | None:
-    """Get volume — tries BlueALSA first, then hardware controls."""
-    import re
-    out = await _run(["amixer", "-D", "bluealsa", "scontrols"])
-    for line in out.splitlines():
-        m = re.search(r"'([^']+)'", line)
-        if m:
-            out2 = await _run(["amixer", "-D", "bluealsa", "sget", m.group(1)])
-            m2 = re.search(r'\[(\d+)%\]', out2)
-            if m2:
-                return int(m2.group(1))
-    # Fallback: hardware mixer
-    for ctrl in ["Master", "PCM"]:
-        out = await _run(["amixer", "sget", ctrl])
-        m = re.search(r'\[(\d+)%\]', out)
-        if m:
-            return int(m.group(1))
-    return None
+    """Get BlueALSA PCM volume (0–100) for the first active stream."""
+    from bluezard.stream_metrics import get_volume as _get_volume
+
+    return await _get_volume()
 
 
 async def set_volume(volume: int) -> None:
-    """Set volume — tries BlueALSA first, then hardware controls."""
-    await set_device_volume("", volume)
+    """Set BlueALSA PCM volume (0–100) on all A2DP streams."""
+    from bluezard.stream_metrics import set_volume as _set_volume
+
+    await _set_volume(volume)
 
 
 async def get_full_diagnostics() -> dict[str, Any]:

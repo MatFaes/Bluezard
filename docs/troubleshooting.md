@@ -248,18 +248,33 @@ If no `player0` object appears under the device path, the app doesn't expose AVR
 
 ## Volume Slider Has No Effect
 
-**Symptom**: Slider moves but volume doesn't change.
+**Symptom**: Slider moves but volume doesn't change — or phone volume no
+longer updates BlueALSA.
 
-Bluezard uses `amixer sset Master` — if your ALSA setup has no `Master` control it falls back to `PCM`. Check what controls are available:
+Bluezard keeps BlueALSA in **native Absolute Volume** mode (`SoftVolume=false`)
+so phone AVRCP volume stays linked to the BlueALSA `Volume` property.
+Audible attenuation is applied by `bluealsa-aplay --volume=mixer` through an
+ALSA softvol control named `Bluezard` (needed when the USB DAC has only mute,
+not a volume slider).
+
+Check SoftVolume is off and Absolute Volume is linked:
 
 ```bash
-amixer scontrols
+busctl get-property org.bluealsa \
+  /org/bluealsa/hci0/dev_XX_XX_XX_XX_XX_XX/a2dpsnk/source \
+  org.bluealsa.PCM1 SoftVolume
+# expect: b false
 ```
 
-If using a USB DAC with its own mixer name, set it directly:
+Confirm softvol is present while audio is playing:
+
 ```bash
-amixer sset <ControlName> 80%
+amixer -c C20 scontrols
+# should list 'Bluezard'
 ```
+
+If volume still does not change, confirm `bluealsa-aplay` is running (Settings →
+Active players) and that audio is routed to the expected ALSA output.
 
 ## Common Error Messages
 

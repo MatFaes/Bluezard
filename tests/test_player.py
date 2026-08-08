@@ -2,6 +2,7 @@ import asyncio
 
 import pytest
 
+from bluezard import player as player_mod
 from bluezard.player import A2dpPlayerManager
 
 
@@ -27,16 +28,26 @@ class FakeProcess:
         return self.returncode
 
 
-@pytest.mark.asyncio
-async def test_reassign_pcm_restarts_active_player(monkeypatch):
-    created = []
-
+def _patch_player(monkeypatch, created):
     async def fake_create_subprocess_exec(*args, **kwargs):
         proc = FakeProcess()
         created.append((args, kwargs, proc))
         return proc
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_create_subprocess_exec)
+    monkeypatch.setattr(player_mod, "_write_softvol_asoundrc", lambda pcm: None)
+
+
+def test_alsa_card_from_pcm():
+    assert player_mod._alsa_card_from_pcm("plughw:C20,0") == "C20"
+    assert player_mod._alsa_card_from_pcm("hw:1,0") == "1"
+    assert player_mod._alsa_card_from_pcm("plughw:CARD=Headphones,DEV=0") == "Headphones"
+
+
+@pytest.mark.asyncio
+async def test_reassign_pcm_restarts_active_player(monkeypatch):
+    created = []
+    _patch_player(monkeypatch, created)
 
     manager = A2dpPlayerManager()
     manager.default_pcm = "plughw:C20,0"
@@ -50,6 +61,9 @@ async def test_reassign_pcm_restarts_active_player(monkeypatch):
     assert created[0][2].returncode == 0
     assert manager.is_running("AA:BB:CC:DD:EE:FF")
     assert manager.snapshot()[0]["pcm"] == "plughw:Headphones,0"
+    assert "--pcm=bluezard_playback" in created[1][0]
+    assert "--volume=mixer" in created[1][0]
+    assert "--mixer-device=hw:Headphones" in created[1][0]
 
     await manager.stop_all()
 
@@ -57,26 +71,22 @@ async def test_reassign_pcm_restarts_active_player(monkeypatch):
 @pytest.mark.asyncio
 async def test_reassign_pcm_to_default_restarts_active_player(monkeypatch):
     created = []
-
-    async def fake_create_subprocess_exec(*args, **kwargs):
-        proc = FakeProcess()
-        created.append((args, kwargs, proc))
-        return proc
-
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_create_subprocess_exec)
+    _patch_player(monkeypatch, created)
 
     manager = A2dpPlayerManager()
     manager.default_pcm = "plughw:C20,0"
     manager.set_device_pcm("AA:BB:CC:DD:EE:FF", "plughw:Headphones,0")
 
     await manager.activate("AA:BB:CC:DD:EE:FF")
-    assert created[0][0][0:2] == ("bluealsa-aplay", "--pcm=plughw:Headphones,0")
+    assert created[0][0][0] == "bluealsa-aplay"
+    assert "--pcm=bluezard_playback" in created[0][0]
+    assert "--mixer-device=hw:Headphones" in created[0][0]
 
     await manager.reassign_pcm("AA:BB:CC:DD:EE:FF", "")
 
     assert len(created) == 2
     assert created[0][2].returncode == 0
-    assert created[1][0][0:2] == ("bluealsa-aplay", "--pcm=plughw:C20,0")
+    assert "--mixer-device=hw:C20" in created[1][0]
     assert manager.snapshot()[0]["pcm"] == "plughw:C20,0"
     assert manager.snapshot()[0]["override_pcm"] is None
 
@@ -86,13 +96,7 @@ async def test_reassign_pcm_to_default_restarts_active_player(monkeypatch):
 @pytest.mark.asyncio
 async def test_reassign_default_pcm_restarts_only_default_players(monkeypatch):
     created = []
-
-    async def fake_create_subprocess_exec(*args, **kwargs):
-        proc = FakeProcess()
-        created.append((args, kwargs, proc))
-        return proc
-
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_create_subprocess_exec)
+    _patch_player(monkeypatch, created)
 
     manager = A2dpPlayerManager()
     default_addr = "AA:BB:CC:DD:EE:FF"
@@ -102,15 +106,15 @@ async def test_reassign_default_pcm_restarts_only_default_players(monkeypatch):
 
     await manager.activate(default_addr)
     await manager.activate(override_addr)
-    assert created[0][0][0:2] == ("bluealsa-aplay", "--pcm=plughw:C20,0")
-    assert created[1][0][0:2] == ("bluealsa-aplay", "--pcm=plughw:Headphones,0")
+    assert "--mixer-device=hw:C20" in created[0][0]
+    assert "--mixer-device=hw:Headphones" in created[1][0]
 
     await manager.reassign_default_pcm("plughw:USB,0")
 
     assert len(created) == 3
     assert created[0][2].returncode == 0
     assert created[1][2].returncode is None
-    assert created[2][0][0:2] == ("bluealsa-aplay", "--pcm=plughw:USB,0")
+    assert "--mixer-device=hw:USB" in created[2][0]
 
     snapshot = {row["address"]: row for row in manager.snapshot()}
     assert snapshot[default_addr]["pcm"] == "plughw:USB,0"
@@ -139,10 +143,8 @@ async def test_missing_pcm_does_not_start_process(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_deactivated_player_is_not_in_snapshot(monkeypatch):
-    async def fake_create_subprocess_exec(*args, **kwargs):
-        return FakeProcess()
-
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_create_subprocess_exec)
+    created = []
+    _patch_player(monkeypatch, created)
 
     manager = A2dpPlayerManager()
     manager.default_pcm = "plughw:C20,0"

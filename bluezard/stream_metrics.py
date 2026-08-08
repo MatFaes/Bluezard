@@ -227,22 +227,162 @@ async def get_system_codecs() -> list[str]:
             bus.disconnect()
 
 
+def volume_pct_to_bluealsa(pct: int) -> int:
+    """Map UI volume 0–100 to BlueALSA PCM volume 0–127."""
+    pct = max(0, min(100, pct))
+    return round(pct * 127 / 100)
+
+
+def volume_bluealsa_to_pct(level: int) -> int:
+    """Map BlueALSA PCM volume 0–127 to UI volume 0–100."""
+    level = max(0, min(127, level))
+    return round(level * 100 / 127)
+
+
+def _pcm_paths_for_address(
+    objects: dict[str, Any],
+    address: str | None = None,
+) -> list[str]:
+    """Return BlueALSA PCM object paths for A2DP sink streams."""
+    target = address.upper() if address else None
+    paths: list[str] = []
+    for path, ifaces in objects.items():
+        props = ifaces.get(PCM_IFACE)
+        if not props:
+            continue
+        unpacked = _unpack(props)
+        dev = pcm_device_address(unpacked.get("Device"))
+        transport = str(unpacked.get("Transport", "")).upper()
+        if not dev or "A2DP" not in transport:
+            continue
+        if target and dev != target:
+            continue
+        paths.append(path)
+    return paths
+
+
 async def _find_pcm_path(bus: Any, address: str) -> str | None:
     """Return the BlueALSA D-Bus object path for the A2DP sink PCM of a device."""
     intro = await bus.introspect(BLUEALSA_SERVICE, BLUEALSA_ROOT)
     root = bus.get_proxy_object(BLUEALSA_SERVICE, BLUEALSA_ROOT, intro)
     manager = root.get_interface(OBJ_MANAGER_IFACE)
     objects = _unpack(await manager.call_get_managed_objects())
-    target = address.upper()
-    for path, ifaces in objects.items():
-        props = ifaces.get(PCM_IFACE)
-        if not props:
-            continue
-        dev = pcm_device_address(_unpack(props).get("Device"))
-        transport = _unpack(props).get("Transport", "")
-        if dev == target and "A2DP" in str(transport).upper():
-            return path
-    return None
+    paths = _pcm_paths_for_address(objects, address)
+    return paths[0] if paths else None
+
+
+async def _pcm_props(bus: Any, path: str) -> Any:
+    intro = await bus.introspect(BLUEALSA_SERVICE, path)
+    pcm = bus.get_proxy_object(BLUEALSA_SERVICE, path, intro)
+    return pcm.get_interface("org.freedesktop.DBus.Properties")
+
+
+async def _read_pcm_volume(bus: Any, path: str) -> int | None:
+    props = await _pcm_props(bus, path)
+    levels = _unpack(await props.call_get(PCM_IFACE, "Volume"))
+    if not levels:
+        return None
+    avg = sum(int(level) for level in levels) / len(levels)
+    return volume_bluealsa_to_pct(int(round(avg)))
+
+
+async def _write_pcm_volume(bus: Any, path: str, volume: int) -> None:
+    """Set Absolute Volume (SoftVolume off) so phone AVRCP stays linked.
+
+    Audible attenuation is applied by bluealsa-aplay via an ALSA softvol mixer
+    when SoftVolume is native/pass-through.
+    """
+    level = volume_pct_to_bluealsa(volume)
+    props = await _pcm_props(bus, path)
+    channels = int(_unpack(await props.call_get(PCM_IFACE, "Channels")) or 2)
+    await props.call_set(PCM_IFACE, "SoftVolume", Variant("b", False))
+    await props.call_set(
+        PCM_IFACE,
+        "Volume",
+        Variant("ay", bytes([level] * max(1, channels))),
+    )
+
+
+async def get_device_volume(address: str) -> int | None:
+    """Return BlueALSA Absolute Volume for a device (0–100)."""
+    bus = None
+    try:
+        bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
+        intro = await bus.introspect(BLUEALSA_SERVICE, BLUEALSA_ROOT)
+        root = bus.get_proxy_object(BLUEALSA_SERVICE, BLUEALSA_ROOT, intro)
+        manager = root.get_interface(OBJ_MANAGER_IFACE)
+        objects = _unpack(await manager.call_get_managed_objects())
+        paths = _pcm_paths_for_address(objects, address)
+        if not paths:
+            return None
+        return await _read_pcm_volume(bus, paths[0])
+    except Exception as exc:
+        logger.debug("get_device_volume failed for %s: %s", address, exc)
+        return None
+    finally:
+        if bus is not None:
+            bus.disconnect()
+
+
+async def set_device_volume(address: str, volume: int) -> None:
+    """Set Absolute Volume for a device (0–100); keeps phone AVRCP linked."""
+    bus = None
+    try:
+        bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
+        intro = await bus.introspect(BLUEALSA_SERVICE, BLUEALSA_ROOT)
+        root = bus.get_proxy_object(BLUEALSA_SERVICE, BLUEALSA_ROOT, intro)
+        manager = root.get_interface(OBJ_MANAGER_IFACE)
+        objects = _unpack(await manager.call_get_managed_objects())
+        paths = _pcm_paths_for_address(objects, address)
+        for path in paths:
+            await _write_pcm_volume(bus, path, volume)
+    except Exception as exc:
+        logger.debug("set_device_volume failed for %s: %s", address, exc)
+        raise
+    finally:
+        if bus is not None:
+            bus.disconnect()
+
+
+async def get_volume() -> int | None:
+    """Return Absolute Volume for the first available A2DP PCM (0–100)."""
+    bus = None
+    try:
+        bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
+        intro = await bus.introspect(BLUEALSA_SERVICE, BLUEALSA_ROOT)
+        root = bus.get_proxy_object(BLUEALSA_SERVICE, BLUEALSA_ROOT, intro)
+        manager = root.get_interface(OBJ_MANAGER_IFACE)
+        objects = _unpack(await manager.call_get_managed_objects())
+        paths = _pcm_paths_for_address(objects)
+        if not paths:
+            return None
+        return await _read_pcm_volume(bus, paths[0])
+    except Exception as exc:
+        logger.debug("get_volume failed: %s", exc)
+        return None
+    finally:
+        if bus is not None:
+            bus.disconnect()
+
+
+async def set_volume(volume: int) -> None:
+    """Set Absolute Volume on all A2DP PCM streams (0–100)."""
+    bus = None
+    try:
+        bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
+        intro = await bus.introspect(BLUEALSA_SERVICE, BLUEALSA_ROOT)
+        root = bus.get_proxy_object(BLUEALSA_SERVICE, BLUEALSA_ROOT, intro)
+        manager = root.get_interface(OBJ_MANAGER_IFACE)
+        objects = _unpack(await manager.call_get_managed_objects())
+        paths = _pcm_paths_for_address(objects)
+        for path in paths:
+            await _write_pcm_volume(bus, path, volume)
+    except Exception as exc:
+        logger.debug("set_volume failed: %s", exc)
+        raise
+    finally:
+        if bus is not None:
+            bus.disconnect()
 
 
 async def get_device_codecs(address: str) -> list[str]:
